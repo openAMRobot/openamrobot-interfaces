@@ -638,6 +638,48 @@
         }
       },
       "package_version": "0.0.0"
+    },
+    "openamrobot_manipulation_interfaces": {
+      "interfaces": {
+        "msg/ArmState": {
+          "constants": {
+            "msg/EXTENDED_NO": {
+              "type": "uint8",
+              "value": 1
+            },
+            "msg/EXTENDED_UNKNOWN": {
+              "type": "uint8",
+              "value": 0
+            },
+            "msg/EXTENDED_YES": {
+              "type": "uint8",
+              "value": 2
+            },
+            "msg/MODE_CARRY": {
+              "type": "uint8",
+              "value": 2
+            },
+            "msg/MODE_MANIPULATION": {
+              "type": "uint8",
+              "value": 3
+            },
+            "msg/MODE_STOWED": {
+              "type": "uint8",
+              "value": 1
+            },
+            "msg/MODE_UNKNOWN": {
+              "type": "uint8",
+              "value": 0
+            }
+          },
+          "type_hash": "RIHS01_7abc8a244fd301345fdf8cbebc434ab5acbbbdeb57087c7586607cc418a5a1bc"
+        },
+        "msg/ArmStatus": {
+          "constants": {},
+          "type_hash": "RIHS01_037bc1f5a380dd787f79633b0e3331f1edeceb98008d770da80de39968a717ba"
+        }
+      },
+      "package_version": "0.1.0"
     }
   },
   "ros_distro": "jazzy"

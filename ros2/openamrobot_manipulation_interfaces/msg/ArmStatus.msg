@@ -1,7 +1,11 @@
-# Arm status for base motion permission. One publisher: the manipulation stack.
-# Contract: ros2/openamrobot_manipulation_interfaces/CONTRACT.md
+# Status of both arms. One publisher: the manipulation stack.
+# Contract: ros2/openamrobot_manipulation_interfaces/CONTRACT.md (Proposed)
+#
+# ArmStatus reports arm state only. It carries no base motion permission and no
+# speed limit; a consumer applies the rule in CONTRACT.md to these fields.
 
-# stamp: time of the newest joint state used for this message.
+# stamp: publish time of this message. Freshness is judged per arm, by each
+# ArmState.stamp, never by this header.
 std_msgs/Header header
 
 # One run of the publisher. A new value is drawn at every publisher start.

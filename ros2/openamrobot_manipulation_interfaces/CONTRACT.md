@@ -1,36 +1,129 @@
-# ArmStatus contract: arm state for base motion permission
+# ArmStatus contract: per-arm state for the base interlock
 
-Status: Proposed. Contract change request: openAMRobot/openamrobot-manipulation#7.
+Status: **Proposed.** Contract change request: openAMRobot/openamrobot-manipulation#7.
 Owners: manipulation owners (contract and producer), navigation owner (base consumer),
-electrical owner (lift permit, CARRY limits together with the platform lead).
+electrical owner and platform lead (CARRY limits and footprint, SAFETY-PROPOSAL).
 
-This is a software interlock. It is development evidence at most. It is not a safety
-function and it does not replace the hardwired stop chain.
+This is a software interlock input. It is development evidence at most. It is not a safety
+function, and it does not replace the hardwired stop chain. Functional telemetry is never
+safety evidence.
 
-## Rule
+## What ArmStatus is, and what it is not
 
-The base moves only when both arms report STOWED or CARRY. Any other state blocks base
-motion. There is no automatic resume after a stop.
+ArmStatus reports, for each arm separately, three independent things:
 
-| Driving | Arm poses | Base limits |
-|---|---|---|
-| Without payload | Both arms STOWED | STOWED limits of the approved profile |
-| With a single item | Both arms in the tucked CARRY pose; one holds, one is empty | CARRY limits |
-| With a crate | Both arms in the tucked CARRY pose; both hold | CARRY limits |
-| One arm STOWED, one CARRY | Allowed | CARRY limits |
-
-CARRY keeps the arms as close to the STOWED envelope as the held item allows, with the item
-inside the base footprint. Both poses are SRDF group states; no pose value is typed into
-code.
-
-## Messages
-
-| Message | Content |
+| Field | Meaning |
 |---|---|
-| `ArmStatus` | `header`, `session_id`, `sequence`, `left`, `right` |
-| `ArmState` | `pose` (UNKNOWN 0, STOWED 1, CARRY 2, OTHER 3), `valid`, `motion_active`, `fault`, `holding`, `reason` |
+| `mode` | What the arm is doing: STOWED, CARRY, MANIPULATION or UNKNOWN |
+| `extended` | Geometry: whether the arm or its payload leaves the base footprint polygon |
+| `valid`, `stamp` | Whether the measurement behind `mode` and `extended` is usable, and how old it is |
 
-UNKNOWN is 0, so a default or truncated message blocks. Validity is separate per arm.
+Base motion permission is **not** part of ArmStatus. No field says "the base may move", and no
+field carries a speed, acceleration or footprint limit. The base consumer derives its decision
+from these fields with the rule below.
+
+## Per-arm mode
+
+| Mode | Value | Producer sets it when |
+|---|---|---|
+| `MODE_UNKNOWN` | 0 | `valid` is false, the arm faults, or no other mode applies safely |
+| `MODE_STOWED` | 1 | Every joint has been inside the STOWED entry band for the hold time, the arm is at rest and holds nothing; it stays STOWED until a joint passes the exit band |
+| `MODE_CARRY` | 2 | The arm holds a payload in the carry pose and is at rest |
+| `MODE_MANIPULATION` | 3 | The measurement is valid, but the arm is neither STOWED nor CARRY (working, moving, between bands) |
+
+Carry cases (owner decision of 7 Dec 2026, recorded in the PR #49 review):
+
+| Case | Left | Right |
+|---|---|---|
+| No payload | STOWED | STOWED |
+| Single-arm carry | CARRY (the arm that holds) | STOWED (the free arm), or mirrored |
+| Bimanual carry of one item | CARRY | CARRY |
+| Two-box carry | CARRY | CARRY |
+
+`MODE_UNKNOWN` is 0, so a default, truncated or zero-filled message reads as UNKNOWN.
+
+## EXTENDED: geometry, independent of mode
+
+`extended` is a separate geometric field. The producer computes it from the same joint states
+and the held payload's model, without looking at `mode`:
+
+- `EXTENDED_YES`: some point of the arm or of the held payload lies outside the base footprint
+  polygon.
+- `EXTENDED_NO`: everything lies inside it.
+- `EXTENDED_UNKNOWN` (0): not computable, which is the case whenever `valid` is false.
+
+The base footprint polygon is the unpadded base outline of the approved motion profile, the
+same outline as the stop-zone polygons of openamr-platform-sw #113. It is not the costmap
+footprint, which Nav2 pads by 0.01 m by default. Checks against the STOWED band use the exit
+edge of the band, so a STOWED arm never reports EXTENDED_YES. The 16 mm gripper overrun past
+the front chamfer found at the exit edge (platform-sw #113) must be resolved before any value
+in the parameter table is approved.
+
+## Validity and freshness, per arm
+
+Each arm carries its own `valid` flag and its own `stamp`: the time of the newest joint state
+of that arm used for `mode` and `extended`, never the publish time. `header.stamp` is the publish
+time of the whole message and is not used for freshness.
+
+A consumer treats an arm as `MODE_UNKNOWN` (and `EXTENDED_UNKNOWN`) whenever any of these holds:
+
+1. `valid` is false;
+2. `fault` is true;
+3. `stamp` is zero, older than `freshness_timeout_s`, or later than the consumer's clock by more
+   than `max_clock_skew_s`;
+4. the arm's fields form a forbidden combination (next section);
+5. no message of the current `session_id` has arrived.
+
+Stale or invalid data never keeps a previous mode alive.
+
+## Forbidden combinations
+
+A producer never publishes these. A consumer that receives one treats that arm as
+`MODE_UNKNOWN`. Each one is covered by `tests/test_arm_status_contract.py`.
+
+| # | Combination | Why it is contradictory |
+|---|---|---|
+| F1 | `valid` false and `mode` not UNKNOWN | Invalid data cannot classify the arm |
+| F2 | `valid` false and `extended` not UNKNOWN | Invalid data cannot locate the arm |
+| F3 | `valid` true and `mode` UNKNOWN | Valid data is always classified; MANIPULATION is the catch-all |
+| F4 | `valid` true and `extended` UNKNOWN | Valid data always locates the arm |
+| F5 | `valid` true and `stamp` zero | A valid measurement has a time |
+| F6 | `mode` STOWED and `extended` YES | STOWED lies inside the footprint at the exit edge |
+| F7 | `mode` STOWED and `motion_active` true | STOWED requires rest for the hold time |
+| F8 | `mode` STOWED and `holding` true | The arm that holds is in CARRY, not STOWED |
+| F9 | `mode` CARRY and `holding` false | CARRY is the mode of the arm that holds |
+| F10 | `mode` CARRY and `motion_active` true | CARRY requires rest |
+| F11 | `mode` not UNKNOWN and `fault` true | A faulted arm is not classified |
+| F12 | `mode` above 3 or `extended` above 2 | Undefined value |
+
+## RC2 rule for the base (documented here, enforced on the platform side)
+
+For RC2 the base may move only when **both arms are STOWED, valid and fresh**, together with
+every other applicable motion condition of the platform. Single-arm carry (CARRY + STOWED),
+bimanual and two-box carry (CARRY + CARRY), MANIPULATION and UNKNOWN all block base motion in
+RC2. Driving with a payload needs the CARRY limits and the CARRY footprint, which are a
+SAFETY-PROPOSAL and not part of this contract.
+
+| Event | Expected base reaction (platform side) |
+|---|---|
+| Start-up, no message yet | Blocked |
+| An arm turns stale, invalid, faulted or contradictory, also while moving | Stop, locked |
+| An arm leaves STOWED while the base moves | Stop, locked |
+| New `session_id` | Blocked until a fresh, valid message of the new session |
+| `sequence` not greater than the last accepted one | Message dropped |
+| After any stop | No automatic resume; the existing release request is accepted only when the RC2 rule holds |
+
+The platform-side interlock is a **documented follow-up, not part of this PR**:
+
+- Engaging the stop lock from arm state (lock trigger) is new logic in `safety_stop_gate_node.py`
+  of openamr-platform-sw. The release condition would be a fourth blocker next to the three of
+  `_release_blockers()`. Both are safety-path changes: a person writes them, and they need two
+  human approvals including the platform lead. No agent authors them.
+- The enforcement point for any future CARRY limit is one place after the mux. The velocity
+  smoother is the proposed place; the navigation owner confirms it (platform-sw #37, not built).
+  `nav2_msgs/SpeedLimit` reaches only the controller server and caps only linear speed, so it
+  misses rotation, docking and manual driving.
+- The collision monitor stays the only publisher of `/cmd_vel`.
 
 ## Topic, producer, consumers
 
@@ -39,81 +132,52 @@ UNKNOWN is 0, so a default or truncated message blocks. Validity is separate per
 | Topic | `/manipulation/arm_status` (proposed name) |
 | Producer | One node of the manipulation stack. No second publisher |
 | QoS | Reliable, keep last 1, volatile. Published periodically, not only on change |
-| Base consumer | The stop gate of openamr-platform-sw (`/safety/stop_lock`, `StopState`). Arm status is a lock trigger and a release condition |
+| Base consumer | The stop gate of openamr-platform-sw, as a lock trigger and release condition (follow-up above) |
 | Other consumers | Operator UI (read only); lift guard in simulation; base controller as one input of the lift permit |
 
-The lift permit is a separate signal. The base controller firmware is its only producer, and
-the lift controller enforces it. This contract does not define it.
-
-## How the producer sets the state
-
-1. `POSE_STOWED` or `POSE_CARRY`: every joint of the arm is inside the tolerance of that
-   pose, the arm is at rest, and this has held for `pose_hold_time_s`.
-2. `POSE_OTHER`: the measurement is valid, and the arm is in neither pose or is moving.
-3. `POSE_UNKNOWN` with `valid` false: joint states are stale, missing or inconsistent, the
-   controller is not active, or the arm type is not supported. `reason` says which.
-4. `motion_active` is true from trajectory start until the arm is at rest.
-5. `header.stamp` is the time of the newest joint state used, never the publish time.
-
-## How the base consumer decides
-
-Motion is permitted only when all of these hold:
-
-1. A message of the current session arrived within `freshness_timeout_s` (by `header.stamp`).
-2. Both arms: `valid` true, `fault` false, `motion_active` false.
-3. Both arms: `pose` is STOWED or CARRY.
-
-The limits are CARRY when either arm reports CARRY or `holding`. Otherwise STOWED.
-
-| Event | Base reaction |
-|---|---|
-| Start-up, no message yet | Blocked |
-| Message older than `freshness_timeout_s`, also while moving | Stop, locked |
-| New `session_id` | Blocked until a valid message of the new session; if moving: stop, locked |
-| `sequence` not greater than the last accepted one | Message dropped |
-| Gap in `sequence` | Newer message accepted, gap counted in diagnostics |
-| Any arm UNKNOWN, OTHER, invalid, faulted or moving, while the base moves | Stop, locked |
-| `holding` changes while the base moves | Stop, locked |
-| Change between STOWED and CARRY | Only at standstill: the arm motion itself blocks the base |
-| After any stop | No automatic resume. The existing release request is accepted only when the three conditions above hold; otherwise `STATE_RELEASE_REFUSED` with the reason |
-
-Stop means zero velocity through the existing stop lock. The collision monitor stays the only
-publisher of `/cmd_vel`.
+The lift permit is a separate signal. The base controller firmware is its only producer, and the
+lift controller enforces it. This contract does not define it.
 
 ## Parameters
 
-Values live in the approved motion profile, not in code and not in this file. The initial
-values below are proposals. The CARRY limits and the CARRY footprint take effect only after
-the electrical owner and the platform lead approve them as a SAFETY-PROPOSAL.
+Values live in the approved motion profile, not in code and not in this file. Every value below
+is a **documented proposal only**; none is approved. The STOWED values stay proposals until the
+16 mm overrun of platform-sw #113 is resolved.
 
-| Parameter | Initial value | Basis |
+| Parameter | Proposed value | Basis |
 |---|---|---|
+| `stowed_enter_tolerance_rad` | 0.05 | Manipulation owner proposal, PR #49 thread, 8 Dec 2026: worst MoveIt return 0.0301 rad from park (CI run 46210289250, 4 samples, simulation) |
+| `stowed_exit_tolerance_rad` | 0.08 | Same proposal: leave band so the mode does not flap; must be greater than the entry tolerance |
+| `stowed_hold_time_s` | 0.5 | Same proposal; joint speed below 0.02 rad/s as placeholder, no data |
 | `publish_rate_hz` | 10 | Same rate as the base status of the base controller |
 | `freshness_timeout_s` | 0.5 | Same as the command watchdog agreed for the base controller |
-| `pose_hold_time_s` | 0.5 | Initial value. The manipulation owner confirms it with the pose tolerance |
-| Pose tolerance | From the park against MoveIt check | No number here |
-| STOWED linear and angular limit | As configured in openamr-platform-sw: 0.20 m/s, 0.5 rad/s | Existing configuration |
-| `carry_max_linear_mps` | 0.10 | Hello Robot Stretch limits the base to 0.1 m/s outside its stowed envelope |
-| `carry_max_linear_accel_mps2` | 0.15 | Same source |
-| `carry_max_angular_radps` | 0.25 | Half of the configured STOWED value. No external source |
-| CARRY footprint | Base footprint plus the held item | Published on the costmap footprint topic, so the collision monitor follows it |
+| `max_clock_skew_s` | 0.05 | Placeholder; the navigation owner confirms |
 
-The CARRY limit applies in the velocity chain that every source passes (velocity smoother,
-then collision monitor), so it covers Nav2, docking and manual driving. A limit placed only
-in the Nav2 controller would not cover manual driving.
+STOWED is entered only when every joint is within `stowed_enter_tolerance_rad` of the STOWED
+pose for `stowed_hold_time_s` at rest, and left as soon as any joint is beyond
+`stowed_exit_tolerance_rad`. The STOWED pose is the SRDF group state; no pose value is typed
+into code.
+
+CARRY parameters (names only; values belong to the SAFETY-PROPOSAL that the manipulation and
+navigation owners write and the firmware owner and platform lead approve):
+`carry_max_linear_mps`, `carry_max_linear_accel_mps2`, `carry_max_angular_radps`, and a CARRY
+footprint polygon per payload. None of them is used in RC2.
+
+Proposed `reason` strings (from the lift guard of CTL-017, not parsed by consumers):
+`ARM_STATE_STALE`, `ARM_STATE_INVALID`, `ARM_FAULT`, `ARM_NOT_STOWED_LEFT`,
+`ARM_NOT_STOWED_RIGHT`, `ARM_STATE_CONTRADICTORY`.
 
 ## How comparable robots do it
 
 | Project | Practice | Read |
 |---|---|---|
-| Hello Robot Stretch | Arm stowed for navigation. `base.sentry_max_velocity` caps the base at 0.1 m/s and 0.15 m/s2 under its arm, lift and wrist thresholds | `stretch_body`, `robot_params_SE3.py`, 7 Dec 2026 |
-| Nav2 | `nav2_msgs/SpeedLimit` sets a limit in percent or in m/s. The collision monitor approach polygon follows the footprint topic | Nav2 jazzy, 7 Dec 2026 |
-| PAL TIAGo, Fetch | The arm is tucked by a named motion before navigation starts | Public documentation; not read again on 7 Dec |
-| Boston Dynamics Spot | A grasp carries a carry state (not carriable, carriable, carriable and stowable) that decides whether the arm may stow and the robot may walk | Public SDK documentation; not read again on 7 Dec |
+| Hello Robot Stretch | Arm stowed for navigation; `base.sentry_max_velocity` caps the base outside its stowed envelope | `stretch_body`, `robot_params_SE3.py`, 7 Dec 2026 |
+| Nav2 | `nav2_msgs/SpeedLimit` reaches the controller server only. The collision monitor approach polygon follows the footprint topic; fixed polygons do not | Nav2 jazzy, 7 Dec 2026 |
+| PAL TIAGo, Fetch | The arm is tucked by a named motion before navigation starts | Public documentation; not read again |
+| Boston Dynamics Spot | A grasp carries a carry state that decides whether the arm may stow and the robot may walk | Public SDK documentation; not read again |
 
 ## Not verified
 
-- Nothing in this package was built or run. The type hashes for `compatibility/jazzy.json`
-  come from `tools/check_compatibility.py` in a Jazzy environment.
-- The topic name, the hold time and the pose tolerance wait for the manipulation owner.
-- The CARRY values are proposals until approved.
+- No hardware run. The STOWED values come from 4 samples of one simulation CI run.
+- The topic name and the reason strings wait for the manipulation owner.
+- No producer or consumer implements this contract yet.
