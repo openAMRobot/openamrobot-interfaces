@@ -229,25 +229,32 @@ class BaseMsgsTests(unittest.TestCase):
         self.assertNotIn("| /base/stopped |", contract)
         self.assertIn("No separate /base/stopped topic", contract)
 
-    def test_proposed_base_stopped_and_pnoz_y32_fields_are_additive(self):
-        # Proposal on #38: base_stopped (BaseAuxStatus) and pnoz_y32 (BaseStatus), observation style.
+    def test_proposed_base_stopped_field_is_additive_and_pnoz_y32_is_dropped(self):
+        # Proposal on #38: base_stopped (BaseAuxStatus), observation style; safety_ok is only reworded.
         _, aux = parse(messages()["BaseAuxStatus"])
         _, status = parse(messages()["BaseStatus"])
         self.assertIn(("uint8", "base_stopped"), aux)
         self.assertIn(("uint32", "base_stopped_max_age_ms"), aux)
-        self.assertIn(("uint8", "pnoz_y32"), status)
         names = [name for _, name in status]
-        self.assertEqual(names.index("pnoz_y32"), names.index("safety_ok") + 1)
-        # the existing fields are still there and the new ones are not a separate message
+        self.assertNotIn("pnoz_y32", names)
+        self.assertEqual(names.index("base_estop_pressed"), names.index("safety_ok") + 1)
         self.assertIn(("uint8", "safety_ok"), status)
         self.assertIn(("uint8", "lift_permit"), aux)
         self.assertNotIn("BaseStopped", messages())
         self.assertEqual(len(names), len(set(names)))
         contract = (PKG / "CONTRACT.md").read_text()
+        status_msg = (MSG / "BaseStatus.msg").read_text()
+        aux_msg = (MSG / "BaseAuxStatus.msg").read_text()
+        self.assertNotIn("pnoz_y32", status_msg + aux_msg)
         self.assertIn("No separate /base/stopped topic", contract)
-        self.assertIn("## Proposal on #38: base_stopped and pnoz_y32", contract)
-        for text in ("OBS_UNKNOWN until the debounced", "0 is invalid"):
-            self.assertIn(text, (MSG / "BaseStatus.msg").read_text() + (MSG / "BaseAuxStatus.msg").read_text() + contract)
+        self.assertIn("## Proposal on #38: base_stopped", contract)
+        self.assertIn("PC8 low = Y32 high", status_msg)
+        self.assertIn("PC8 low = Y32 high", contract)
+        self.assertNotIn("read through the ISO1212", status_msg + contract)
+        for text in ("STRICTLY BELOW 1 rpm", "500 ms", "supersedes the D14", "never satisfy it at once", "0 is invalid"):
+            self.assertIn(text, status_msg + aux_msg)
+        for text in ("strictly below 1 rpm", "supersedes the D14", "never satisfies it at once"):
+            self.assertIn(text, contract)
 
     def test_lift_measured_and_declared_positions_are_separate(self):
         _, fields = parse(messages()["BaseAuxStatus"])

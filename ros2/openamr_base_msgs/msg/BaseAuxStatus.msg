@@ -100,15 +100,18 @@ uint8 second_estop
 BaseSubsystemStatus[<=8] reserved_inputs
 
 # --- base stopped evidence (PROPOSAL on #38, additive; not part of the frozen I8 contract) ---
-# The base controller's own evidence that the base is stopped, produced by the base controller
-# from its two wheel feedbacks. Provisional criterion: both wheels below 1 rpm continuously for
-# 500 ms, pending the B5 bench measurement and owner approval (this differs from the D14 candidate
-# in CONTRACT.md, which is stated in m/s and rad/s; B5 settles which one stays). Not proof of
-# physical standstill and not a safety function.
-# OBS_UNKNOWN when either wheel feedback is invalid or stale, at boot, and whenever the controller
-# has not determined it: UNKNOWN is never read as OBS_YES. OBS_NO when a wheel is not below the
-# threshold or the window has not yet elapsed. OBS_YES only when the whole window is satisfied.
-# Consumers use their local receipt time, never header.stamp, and must not infer standstill from
-# a retained message (the same rule as for lift_permit).
+# The base controller's own evidence that the base is stopped, produced from its two wheel
+# feedbacks. Rule, pending the B5 bench measurement and owner approval: the absolute speed of
+# each of the two wheels is STRICTLY BELOW 1 rpm continuously for 500 ms. The first valid sample
+# starts the hold and must never satisfy it at once.
+# OBS_UNKNOWN: either wheel feedback is invalid or stale, or at boot (and until determined);
+# UNKNOWN is never read as OBS_YES.
+# OBS_NO: the feedback is valid but a wheel is not strictly below 1 rpm, or the 500 ms hold is
+# still running.
+# OBS_YES: both wheels strictly below 1 rpm for the whole 500 ms.
+# This rule supersedes the D14 v/w candidate (0.01 m/s and 0.02 rad/s) in the I8 contract text
+# of #38. It is not proof of physical standstill and not a safety function. Consumers use their
+# local receipt time, never header.stamp, and must not infer standstill from a retained message
+# (the same rule as for lift_permit).
 uint8 base_stopped                 # OBS_UNKNOWN/OBS_NO/OBS_YES; boot state is OBS_UNKNOWN
 uint32 base_stopped_max_age_ms     # maximum accepted receipt age of this observation; 0 is invalid; the agreed non-zero limit remains open
