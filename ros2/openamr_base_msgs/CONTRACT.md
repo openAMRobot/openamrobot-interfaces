@@ -357,9 +357,41 @@ re-reads live conditions. Command timeout is non-latching. UI Stop, charge compl
 request and boot/reset causes are not fault codes: they are represented by `ui_stop_active`, the
 charging command/state lifecycle, `reboot_request_pending`, and `reset_cause` respectively.
 
+## Proposal on #38: base_stopped and pnoz_y32 (additive, not approved)
+
+Proposed on top of #38 by a separate pull request; nothing here changes the frozen I8 items, and no
+existing field, constant or order is changed.
+
+- `BaseAuxStatus.base_stopped` (OBS_UNKNOWN/OBS_NO/OBS_YES) and `BaseAuxStatus.base_stopped_max_age_ms`
+  carry the base controller's own stopped evidence in the existing `/base/aux_status` message. This is a
+  field of an existing message, not a separate `/base/stopped` topic: the sentence "No separate /base/stopped
+  topic" above stays true. It follows the `lift_permit` pattern: a three-state observation, a maximum
+  accepted receipt age (0 is invalid, the non-zero limit is open), local receipt time only. It sits in
+  BaseAuxStatus because its consumer is the lift interlock, which already reads `lift_permit` there. It is
+  OBS_UNKNOWN when either wheel feedback is invalid or stale and at boot.
+- The provisional criterion is both wheels below 1 rpm continuously for 500 ms, pending the B5 bench
+  measurement and owner approval. It is a wheel-speed criterion of the firmware; the D14 candidate above is
+  stated as a base velocity (0.01 m/s and 0.02 rad/s for 500 ms). Which one is kept is for B5 and the owner;
+  the field's meaning (the controller's stopped evidence) does not depend on it. It is not proof of physical standstill.
+- `BaseStatus.pnoz_y32` (OBS_UNKNOWN/OBS_NO/OBS_YES), placed next to `safety_ok`: the PNOZ s3 Y32
+  semiconductor output, diagnostic only, OBS_YES = Y32 high = the safety contacts closed. It goes into
+  BaseStatus because the safety-chain observations (`safety_ok`, `base_estop_pressed`, `reset_pressed`, ...)
+  are there and it is a base-controller input, not an auxiliary device (BaseAuxStatus holds the lift, the head light,
+  the Getac and the plate E-stop). It is a diagnostic observation and no safety function, and it is not used to derive
+  `SAFETY_STOPPED`.
+- **Open question for the owner: `pnoz_y32` and `safety_ok`.** `safety_ok` is already defined above as the PNOZ s3 Y32
+  output read through the ISO1212 isolated input (hardware baseline rev 1.8). The STM32H723 base controller of the current
+  architecture reads Y32 on a GPIO through an optocoupler, with its own debounce and unknown-until-debounced state. If the
+  owner decides that this is the same signal and `safety_ok` is to be fed from it, `pnoz_y32` is not needed: drop the field
+  and change only the wording of `safety_ok`. The field is proposed so that the two readings can be told apart until that is decided.
+- Not decided here: the numerical maximum age, the publish rate, the B5 criterion, and the source and transport of the
+  stopped evidence when it is not carried in `/base/aux_status` (Decisions 1 and 8 stay open).
+- Versioning: `CONTRACT_VERSION` stays 1. Adding a field needs the owner review that this section asks for; the package version
+  is raised to 0.0.1 so that the compatibility check, which requires it for any interface change, passes.
+
 ## Not covered
 
-- A separate base-stopped evidence message/topic, its producer, QoS, rate and timeout (Decisions 1 and 8).
+- A separate base-stopped evidence message/topic, its producer, QoS, rate and timeout (Decisions 1 and 8). A field of BaseAuxStatus is proposed in the section above.
 - ResetBaseController.srv (Decision 11).
 - MB7060 range topic names, rate and publisher (Decision 12).
 - Drive configuration (2000h, 1017h), brakes, and the unresolved base-stopped evidence source/transport
