@@ -99,10 +99,14 @@ does not replace the independent E-01 hardwired chain.
   wheel encoders independently provide valid, fresh, current-session evidence that the base is
   stopped, and both arms report the approved Build 1 `STOWED` configuration with no active
   arm motion or trajectory. Relevant base faults, inhibits or loss of supervision deny permission.
-- The D14 base-stopped candidate is absolute linear velocity below 0.01 m/s and absolute angular
-  velocity below 0.02 rad/s continuously for 500 ms, derived from both wheel encoders and actual
-  drivetrain geometry. This remains proposed pending the B5 bench measurement and owner approval;
-  it is not proof of physical standstill.
+- The base-stopped rule is: both absolute wheel speeds strictly below 1 rpm continuously for
+  500 ms, pending the B5 bench measurement and owner approval. It is carried by
+  `BaseAuxStatus.base_stopped` (section "Proposal on #38"). Invalid or stale feedback, or boot,
+  is UNKNOWN; valid feedback that is moving or still within the 500 ms hold is NO. The first valid
+  sample starts the hold and never satisfies it at once. This rule supersedes the D14 candidate
+  (absolute linear velocity below 0.01 m/s and absolute angular velocity below 0.02 rad/s for
+  500 ms, derived from both wheel encoders and drivetrain geometry) that #38 states here. It is
+  not proof of physical standstill.
 - `BaseAuxStatus.boot_id` identifies the permit-producing controller boot and
   `BaseAuxStatus.sequence` orders permit publications. Consumers reject duplicate, out-of-order,
   wrong-session and pre-reboot evidence. The exact uint32 wrap comparison rule remains open.
@@ -280,11 +284,14 @@ base-stopped evidence and the complete cross-controller permit wire semantics re
 `safety_ok`, `base_estop_pressed`, `reset_pressed`, `reset_required`, `charge_inhibit_active`
 and `charger_fault` are firmware observations.
 
-- `safety_ok` is the PNOZ s3 Y32 output read through the ISO1212 isolated input. It is
-  diagnostic feedback only. It is not a safety-rated input, not proof of K1, K2 or KCHG contact
-  state, and not proof the hardwired chain reached its intended safe state. The firmware does
-  not monitor K1 or K2 (E-01 R6). ISO1212 is an isolated observation interface, not a
-  substitute safety circuit.
+- `safety_ok` is the logical, debounced state of the PNOZ s3 Y32 output as read by the controller.
+  On the STM32H723 base controller the input is an optocoupler on GPIO PC8: PC8 low = Y32 high =
+  the PNOZ s3 output is on (its contacts are reported closed) = `OBS_YES`; PC8 high = Y32 low =
+  `OBS_NO`. It is the logical state, not the pin level, and it stays `OBS_UNKNOWN` until the input
+  has been stable for the debounce time and whenever it cannot be read. It is diagnostic feedback
+  only. It is not a safety-rated input, not proof of K1, K2 or KCHG contact state, and not proof
+  that the hardwired chain or the hardwired stop reached its intended safe state. The firmware does
+  not monitor K1 or K2 (E-01 R6).
 - `safety_ok == OBS_NO` means the diagnostic reports the PNOZ output not enabled. It is **not**
   used to derive `SAFETY_STOPPED`. SAFETY_OK low is the expected condition while `CHARGING`;
   SAFETY_OK high while charging is the unsafe direction (E-01 5.6).
@@ -357,9 +364,42 @@ re-reads live conditions. Command timeout is non-latching. UI Stop, charge compl
 request and boot/reset causes are not fault codes: they are represented by `ui_stop_active`, the
 charging command/state lifecycle, `reboot_request_pending`, and `reset_cause` respectively.
 
+## Proposal on #38: base_stopped (additive, not approved)
+
+Proposed on top of #38 by a separate pull request. No frozen I8 item changes, and no existing field,
+constant or order is changed.
+
+- `BaseAuxStatus.base_stopped` (OBS_UNKNOWN/OBS_NO/OBS_YES) and `BaseAuxStatus.base_stopped_max_age_ms`
+  carry the base controller's own stopped evidence in the existing `/base/aux_status` message. This is a
+  field of an existing message, not a separate `/base/stopped` topic: the sentence "No separate /base/stopped
+  topic" above stays true. It follows the `lift_permit` pattern: a three-state observation, a maximum
+  accepted receipt age (0 is invalid, the non-zero limit is open), local receipt time only. It sits in
+  BaseAuxStatus because its consumer is the lift interlock, which already reads `lift_permit` there.
+- The rule: both absolute wheel speeds strictly below 1 rpm continuously for 500 ms, pending the B5 bench
+  measurement and owner approval.
+  - UNKNOWN: either wheel feedback is invalid or stale, or at boot.
+  - NO: the feedback is valid but a wheel is moving (not strictly below 1 rpm), or the 500 ms hold is still running.
+  - YES: both wheels strictly below 1 rpm for the whole 500 ms.
+  - The first valid sample starts the hold and must never satisfy it at once. The firmware fix for that
+    belongs to the platform firmware, not to this package.
+  - This rule supersedes the D14 v/w candidate (0.01 m/s and 0.02 rad/s for 500 ms) that #38 states in the
+    lift-permit contract above; this proposal changes that bullet. #38's own branch is not edited.
+  - It is not proof of physical standstill and not a safety function.
+- `safety_ok` is reworded, not extended. It already reports the logical, debounced state of the PNOZ s3 Y32
+  output, so no separate Y32 field is proposed (an earlier version of this proposal had a `pnoz_y32` field;
+  it was dropped). On the STM32H723 the input is an optocoupler on PC8: PC8 low = Y32 high = contacts reported closed
+  = `OBS_YES`, and an input that is unknown or unreadable stays `OBS_UNKNOWN`. The ISO1212-only wording is removed
+  from the `safety_ok` comment and from the safety observations. Still diagnostic only: no claim of proof of the
+  contactors or of the hardwired stop. No `BaseStatus` field changes.
+- Not decided here: the numerical maximum age, the publish rate, the B5 result, and the source and transport of the
+  stopped evidence when it is not carried in `/base/aux_status` (Decisions 1 and 8 stay open).
+- Versioning: `CONTRACT_VERSION` stays 1. Adding a field needs the owner review that this section asks for; the package
+  version is raised to 0.0.1 so that the compatibility check, which requires it for any interface change, passes. Only
+  `BaseAuxStatus` changes its type hash; `BaseStatus` keeps the hash it has in #38.
+
 ## Not covered
 
-- A separate base-stopped evidence message/topic, its producer, QoS, rate and timeout (Decisions 1 and 8).
+- A separate base-stopped evidence message/topic, its producer, QoS, rate and timeout (Decisions 1 and 8). A field of BaseAuxStatus is proposed in the section above.
 - ResetBaseController.srv (Decision 11).
 - MB7060 range topic names, rate and publisher (Decision 12).
 - Drive configuration (2000h, 1017h), brakes, and the unresolved base-stopped evidence source/transport

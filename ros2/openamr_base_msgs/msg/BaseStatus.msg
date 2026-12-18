@@ -125,11 +125,15 @@ uint8 OBS_UNKNOWN=0               # not determined, stale or unreadable: never r
 uint8 OBS_NO=1
 uint8 OBS_YES=2
 
-# safety_ok is the PNOZ s3 Y32 output read through the ISO1212 isolated input. It is
-# diagnostic feedback only: not a safety-rated input, not proof of K1/K2/KCHG contact state,
-# and not proof the hardwired chain reached its intended safe state. OBS_NO means the
-# diagnostic reports the PNOZ output not enabled. The firmware does not monitor K1 or K2
-# (E-01 R6). SAFETY_OK low is expected while CHARGING.
+# safety_ok is the logical, debounced state of the PNOZ s3 Y32 output as read by the controller.
+# On the STM32H723 base controller the input is an optocoupler on GPIO PC8: PC8 low = Y32 high =
+# the PNOZ s3 output is on (its contacts are reported closed) = OBS_YES; PC8 high = Y32 low =
+# OBS_NO. The value is the logical state, not the pin level. It is OBS_UNKNOWN until the input has
+# been stable for the debounce time and whenever it cannot be read: unknown is never read as YES
+# or NO. It is diagnostic feedback only: not a safety-rated input, not proof of K1/K2/KCHG
+# contact state, and not proof that the hardwired chain or the hardwired stop reached its
+# intended safe state. OBS_NO means the diagnostic reports the PNOZ output not enabled. The
+# firmware does not monitor K1 or K2 (E-01 R6). SAFETY_OK low is expected while CHARGING.
 uint8 safety_ok
 uint8 base_estop_pressed          # base E-stop spare NO contact (diagnostic)
 uint8 reset_pressed               # RESET NC contact level. An open wire also reads pressed. Not the readiness latch

@@ -142,7 +142,7 @@
               "value": 10
             }
           },
-          "type_hash": "RIHS01_23dcaedd986387b6c111a52eed56866cc1a455f49895b3a93a851f5abff2cd6d"
+          "type_hash": "RIHS01_d37a8330c9a28e7faa1aabdfbf6530e6516a3e932d3c9e4b93e71d4eff155786"
         },
         "msg/BaseFault": {
           "constants": {
@@ -641,7 +641,7 @@
           "type_hash": "RIHS01_c100efb61a24e2ebe9894e396bc5bb9bb0a43c4ca7e6b594cd1c1cc1caceae0d"
         }
       },
-      "package_version": "0.0.0"
+      "package_version": "0.0.1"
     },
     "openamr_nav_msgs": {
       "interfaces": {

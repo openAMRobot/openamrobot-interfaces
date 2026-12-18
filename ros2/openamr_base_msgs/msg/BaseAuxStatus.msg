@@ -98,3 +98,20 @@ uint8 second_estop
 # --- reserved generic inputs for later arm and lift-body ToF and ultrasonic sensors ---
 # No hardware yet; empty today. Adding entries later needs no field change.
 BaseSubsystemStatus[<=8] reserved_inputs
+
+# --- base stopped evidence (PROPOSAL on #38, additive; not part of the frozen I8 contract) ---
+# The base controller's own evidence that the base is stopped, produced from its two wheel
+# feedbacks. Rule, pending the B5 bench measurement and owner approval: the absolute speed of
+# each of the two wheels is STRICTLY BELOW 1 rpm continuously for 500 ms. The first valid sample
+# starts the hold and must never satisfy it at once.
+# OBS_UNKNOWN: either wheel feedback is invalid or stale, or at boot (and until determined);
+# UNKNOWN is never read as OBS_YES.
+# OBS_NO: the feedback is valid but a wheel is not strictly below 1 rpm, or the 500 ms hold is
+# still running.
+# OBS_YES: both wheels strictly below 1 rpm for the whole 500 ms.
+# This rule supersedes the D14 v/w candidate (0.01 m/s and 0.02 rad/s) in the I8 contract text
+# of #38. It is not proof of physical standstill and not a safety function. Consumers use their
+# local receipt time, never header.stamp, and must not infer standstill from a retained message
+# (the same rule as for lift_permit).
+uint8 base_stopped                 # OBS_UNKNOWN/OBS_NO/OBS_YES; boot state is OBS_UNKNOWN
+uint32 base_stopped_max_age_ms     # maximum accepted receipt age of this observation; 0 is invalid; the agreed non-zero limit remains open

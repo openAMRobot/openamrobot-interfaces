@@ -16,7 +16,7 @@ open decisions.
 - `BaseFault`: one fault/diagnostic entry. Normal events, reset causes and UI Stop are represented by state fields, not fault codes.
 - `BaseSubsystemStatus`, `BaseMotionConstraint`: provisional nested messages (decision 1).
 
-The package contains only the two frozen status topics. Optional message definitions and E-01-derived field semantics remain proposed pending the decisions listed in the contract. No separate base-stopped topic is included.
+The package contains only the two frozen status topics. Optional message definitions and E-01-derived field semantics remain proposed pending the decisions listed in the contract. No separate base-stopped topic is included. A `base_stopped` field of BaseAuxStatus is proposed on top of #38, and the `safety_ok` wording is updated for the STM32H723 optocoupler input (CONTRACT.md, section "Proposal on #38").
 
 ## Before you consume this
 
